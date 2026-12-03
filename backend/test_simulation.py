@@ -560,4 +560,151 @@ def test_live_voe_fact_auto_cancels_outage_at_14_01_and_remembers_village(monkey
             client.post("/api/auth/logout", headers=headers)
 
 
+def test_inrush_current_warnings_detect_compressor_startup_surge():
+    """
+    Коли тривале навантаження нижче ліміту автомата (напр. 2400 Вт < 3680 Вт),
+    але пусковий струм компресорного/моторного приладу (×2.5) перевищує ліміт,
+    симулятор має повернути попередження в `inrush_warnings`.
+    """
+    appliances = [
+        ApplianceInput(name="Бойлер", power_watt=2000, schedule=[18], is_cyclic=False, duty_cycle=1.0),
+        ApplianceInput(name="Кондиціонер", power_watt=900, schedule=[18], is_cyclic=True, duty_cycle=0.5),
+    ]
+    # Тривале навантаження о 18:00: 2000 + 450 = 2450 Вт (< 3680 Вт -> overload_hours порожній)
+    # Пусковий пік кондиціонера: 900 * 2.5 = 2250 Вт (додатково +1800 Вт) -> 2000 + 2250 = 4250 Вт (> 3680 Вт!)
+    res = simulate(appliances, max_power_watt=3680)
+    assert res.overload_hours == []
+    assert len(res.inrush_warnings) == 1
+    w = res.inrush_warnings[0]
+    assert w["hour"] == 18
+    assert w["steady_watt"] == pytest.approx(2450.0)
+    assert w["surge_watt"] == pytest.approx(4250.0)
+    assert w["trigger_appliance"] == "Кондиціонер"
+
+
+def test_share_code_export_import_and_monthly_budget():
+    """
+    Перевірка створення короткого коду обміну ED-XXXX, читання знімка,
+    імпорту конфігурації у пустий будинок іншого користувача та збереження monthly_budget_uah.
+    """
+    from database import SessionLocal, SharedConfig
+
+    created_code = None
+    with TestClient(app) as client:
+        g1 = client.post("/api/auth/guest").json()
+        h1_headers = {"Authorization": f"Bearer {g1['token']}"}
+        hid1 = client.get("/api/houses", headers=h1_headers).json()[0]["id"]
+
+        g2 = client.post("/api/auth/guest").json()
+        h2_headers = {"Authorization": f"Bearer {g2['token']}"}
+        hid2 = client.get("/api/houses", headers=h2_headers).json()[0]["id"]
+
+        try:
+            # Гість 1 налаштовує бюджет 1500 грн/міс, додає прилад та генерує код ED-XXXX
+            r_bud = client.put(
+                f"/api/houses/{hid1}",
+                json={"monthly_budget_uah": 1500, "outage_hours": [10, 11]},
+                headers=h1_headers,
+            )
+            assert r_bud.status_code == 200
+            assert r_bud.json()["monthly_budget_uah"] == pytest.approx(1500.0)
+            assert r_bud.json()["monthlyBudget"] == pytest.approx(1500.0)
+
+            client.post(
+                f"/api/houses/{hid1}/appliances",
+                json={"catalog_id": 1, "custom_name": "Тестовий Бойлер QR", "custom_power": 1800, "quantity": 1, "schedule": [1, 2, 3]},
+                headers=h1_headers,
+            )
+
+            r_share = client.post(f"/api/houses/{hid1}/share", headers=h1_headers)
+            assert r_share.status_code == 200
+            share_data = r_share.json()
+            created_code = share_data["code"]
+            assert created_code.startswith("ED-")
+            assert share_data["appliances_count"] == 1
+
+            # Публічний перегляд коду
+            r_get = client.get(f"/api/share/{created_code.lower()}")
+            assert r_get.status_code == 200
+            assert r_get.json()["snapshot"]["monthly_budget_uah"] == pytest.approx(1500.0)
+
+            # Гість 2 імпортує конфігурацію у свій пустий будинок за кодом ED-XXXX
+            r_imp = client.post(f"/api/houses/{hid2}/import-share/{created_code}", headers=h2_headers)
+            assert r_imp.status_code == 200
+            imp_house = r_imp.json()
+            assert imp_house["monthly_budget_uah"] == pytest.approx(1500.0)
+            assert imp_house["outage_hours"] == [10, 11]
+            assert len(imp_house["appliances"]) == 1
+            assert imp_house["appliances"][0]["name"] == "Тестовий Бойлер QR"
+            assert imp_house["appliances"][0]["power"] == 1800
+        finally:
+            client.post("/api/auth/logout", headers=h1_headers)
+            client.post("/api/auth/logout", headers=h2_headers)
+            if created_code:
+                db = SessionLocal()
+                try:
+                    db.query(SharedConfig).filter(SharedConfig.code == created_code).delete()
+                    db.commit()
+                finally:
+                    db.close()
+
+
+def test_password_change_account_deletion_quotas_and_rate_limiting():
+    """
+    Перевірка зміни пароля (PUT /api/auth/password), квоти будинків (MAX_HOUSES_PER_USER = 10),
+    захисту Rate Limiter (HTTP 429) та повного каскадного видалення постійного акаунта (DELETE /api/auth/me).
+    """
+    import uuid
+    from security import rate_limiter
+
+    uname = f"sec_user_{uuid.uuid4().hex[:8]}"
+    with TestClient(app) as client:
+        r_reg = client.post("/api/auth/register", json={"name": "Тарас", "username": uname, "password": "oldpassword"})
+        assert r_reg.status_code == 200
+        tok = r_reg.json()["token"]
+        headers = {"Authorization": f"Bearer {tok}"}
+
+        # 1. Невірний поточний пароль відхиляється (400)
+        r_bad_pwd = client.put(
+            "/api/auth/password",
+            json={"current_password": "wrong", "new_password": "newpassword123"},
+            headers=headers,
+        )
+        assert r_bad_pwd.status_code == 400
+
+        # 2. Успішна зміна пароля та вхід із новим паролем
+        r_ok_pwd = client.put(
+            "/api/auth/password",
+            json={"current_password": "oldpassword", "new_password": "newpassword123"},
+            headers=headers,
+        )
+        assert r_ok_pwd.status_code == 200
+        assert client.post("/api/auth/login", json={"username": uname, "password": "oldpassword"}).status_code == 401
+        assert client.post("/api/auth/login", json={"username": uname, "password": "newpassword123"}).status_code == 200
+
+        # 3. Перевірка квоти: не більше 10 будинків на користувача (1 вже створено при реєстрації)
+        for i in range(9):
+            assert client.post("/api/houses", json={"name": f"Дім #{i+2}"}, headers=headers).status_code == 200
+        r_quota = client.post("/api/houses", json={"name": "Дім #11 (зайвий)"}, headers=headers)
+        assert r_quota.status_code == 400
+        assert "10" in r_quota.json()["detail"]
+
+        # 4. Повне каскадне видалення акаунта (DELETE /api/auth/me)
+        r_del = client.delete("/api/auth/me", headers=headers)
+        assert r_del.status_code == 200
+        assert client.get("/api/auth/me", headers=headers).status_code == 401
+
+        # 5. Перевірка Sliding-Window Rate Limiter (HTTP 429 при перевищенні ліміту спроб входу)
+        rate_limiter.clear()
+        rl_headers = {"X-Test-Rate-Limit": "1", "X-Forwarded-For": "203.0.113.99"}
+        statuses = [
+            client.post("/api/auth/login", json={"username": "nobody", "password": "bad"}, headers=rl_headers).status_code
+            for _ in range(16)
+        ]
+        assert statuses[:15] == [401] * 15
+        assert statuses[15] == 429
+        rate_limiter.clear()
+
+
+
 

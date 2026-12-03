@@ -18,13 +18,14 @@ import {
     onGpvSettlementChange, onGpvSettlementFilter, onGpvStreetInput,
     openLiveGpvModal, renderLiveHeroPower, renderOutagePanel,
     selectGpvModalQueue, setGpvPowerFilter, setOutageQueue,
-    startGpvAutoSyncTimer, toggleOutageHour,
+    startGpvAutoSyncTimer, toggleGpvNotify15m, toggleOutageHour,
 } from "./gpv.js";
 import {
-    closeModal, deleteAppliance, deleteHouse, initModalListeners,
-    openApiForm, openApplianceForm, openChartForm, openEvents,
-    openHouseForm, openHouseSwitch, openLimitForm, openProfileForm,
-    openTariffForm, resetAll, selectHouse, toggleAppliance,
+    closeModal, deleteAppliance, deleteHouse, deleteMyAccountPermanent,
+    initModalListeners, openApiForm, openApplianceForm, openBudgetForm,
+    openChartForm, openEvents, openHouseForm, openHouseSwitch,
+    openLimitForm, openPasswordForm, openProfileForm, openTariffForm,
+    resetAll, selectHouse, toggleAppliance,
 } from "./modals.js";
 import {
     initFromDb, initGuestUnloadCleanup, logoutUser,
@@ -33,6 +34,121 @@ import {
 import {
     initPwaAndMobileSupport, openMobileAppModal, triggerPwaInstall,
 } from "./pwa.js";
+import {
+    checkPendingShareUrlParam, copyShareValue, importHouseByShareCode,
+    openShareModal, switchShareTab,
+} from "./share.js";
+
+// ---------- Перемикач темної / світлої теми та 24-годинний слайдер 3D-будинку ----------
+const THEME_KEY = "energydim.theme";
+let scrubbedHour = -1;
+
+function effectiveTheme() {
+    const saved = localStorage.getItem(THEME_KEY);
+    if (saved === "light" || saved === "dark") return saved;
+    return window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+}
+
+function applyTheme(theme) {
+    document.documentElement.dataset.theme = theme;
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) metaTheme.setAttribute("content", theme === "light" ? "#F1F5F9" : "#0B1120");
+    const vid = $("auth-background");
+    if (vid) {
+        const wantSrc = theme === "light" ? "videos/energy-background-light.mp4" : "videos/energy-background.mp4";
+        if (!vid.currentSrc?.endsWith(wantSrc) && vid.getAttribute("data-manual-src") !== wantSrc) {
+            vid.setAttribute("data-manual-src", wantSrc);
+            vid.src = wantSrc;
+            if ($("authScreen")?.classList.contains("show")) vid.play().catch(() => {});
+        }
+    }
+    drawAll();
+}
+
+function initTheme() {
+    const saved = localStorage.getItem(THEME_KEY);
+    if (saved === "light" || saved === "dark") {
+        applyTheme(saved);
+    }
+}
+
+export function toggleTheme() {
+    const next = effectiveTheme() === "light" ? "dark" : "light";
+    localStorage.setItem(THEME_KEY, next);
+    applyTheme(next);
+    toast(next === "light" ? "Увімкнено світлу тему ☀️" : "Увімкнено темну тему 🌙");
+}
+
+export function onHouseHourScrub(val) {
+    scrubbedHour = parseInt(val, 10);
+    if (Number.isNaN(scrubbedHour)) scrubbedHour = -1;
+    updateHouseScrubberUI(activeHouse());
+}
+
+export function resetHouseHourScrub() {
+    scrubbedHour = -1;
+    const rng = $("scrubHrRange");
+    if (rng) rng.value = "-1";
+    updateHouseScrubberUI(activeHouse());
+}
+
+function updateHouseScrubberUI(h) {
+    const lbl = $("scrubHrLbl");
+    const wattEl = $("scrubHrWatt");
+    const rst = $("scrubHrReset");
+    if (!lbl || !wattEl || !h) return;
+
+    if (scrubbedHour < 0) {
+        lbl.textContent = "Авто";
+        if (rst) rst.style.display = "none";
+        wattEl.textContent = ctx.sim ? `${fmt(ctx.sim.peak_watt, 0)} Вт пік` : "—";
+        renderLiveHeroPower(h);
+        return;
+    }
+
+    const hrStr = String(scrubbedHour).padStart(2, "0") + ":00";
+    lbl.textContent = hrStr;
+    if (rst) rst.style.display = "inline-block";
+
+    const outArr = ctx.sim?.outage_hours || h.outageHours || h.outage_hours || [];
+    const isOut = outArr.includes(scrubbedHour);
+    const watt = ctx.sim ? (ctx.sim.hourly_watt[scrubbedHour] || 0) : (hourlyLoad(h)[scrubbedHour] || 0);
+    wattEl.textContent = isOut ? "ГПВ (0 Вт)" : `${fmt(watt, 0)} Вт`;
+
+    const stEl = $("heroPowerStatus");
+    const txtEl = $("heroPowerText");
+    const yardEl = $("houseYardEllipse");
+    const winPolys = document.querySelectorAll(".house-win-poly");
+
+    if (stEl && txtEl) {
+        stEl.classList.toggle("off-gpv", isOut);
+        txtEl.textContent = isOut
+            ? `${hrStr} • Відключення ГПВ`
+            : `${hrStr} • ${NIGHT.has(scrubbedHour) ? "Нічний тариф" : "Денний тариф"}`;
+    }
+
+    if (isOut) {
+        winPolys.forEach(p => {
+            p.setAttribute("fill", "#162033");
+            p.setAttribute("opacity", "0.95");
+        });
+        if (yardEl) yardEl.setAttribute("opacity", "0.18");
+    } else if (watt <= 0) {
+        winPolys.forEach(p => {
+            p.setAttribute("fill", "#334155");
+            p.setAttribute("opacity", "0.55");
+        });
+        if (yardEl) yardEl.setAttribute("opacity", "0.45");
+    } else {
+        const lim = Math.max(1, limitOf(h));
+        const ratio = Math.min(1, 0.45 + (watt / lim) * 0.65);
+        winPolys.forEach(p => {
+            p.setAttribute("fill", "url(#winWarm)");
+            p.setAttribute("opacity", ratio.toFixed(2));
+        });
+        if (yardEl) yardEl.setAttribute("opacity", Math.min(1, 0.5 + (watt / lim) * 0.5).toFixed(2));
+    }
+}
 
 // ---------- Запуск симуляції та оновлення екрана ----------
 async function runSim() {
@@ -93,10 +209,18 @@ export function renderShell() {
     const addrSpan = $("heroAddr").querySelector("span");
     if (addrSpan) addrSpan.textContent = h.address || "адресу не вказано (натисніть іконку геомітки зверху)";
     $("hsName").textContent = h.address || h.name;
-    renderLiveHeroPower(h);
+    if (scrubbedHour >= 0) {
+        updateHouseScrubberUI(h);
+    } else {
+        renderLiveHeroPower(h);
+        updateHouseScrubberUI(h);
+    }
 
     $("rsTariff").textContent = `День: ${h.dayRate} / Ніч: ${h.nightRate} грн`;
     $("rsLimit").textContent = `${limitOf(h)} Вт (${h.voltage} В × ${h.amps} А)`;
+    const isGuest = Boolean(st.auth?.user?.is_guest);
+    if ($("settingsPwdBtn")) $("settingsPwdBtn").style.display = isGuest ? "none" : "";
+    if ($("settingsDelAccBtn")) $("settingsDelAccBtn").style.display = isGuest ? "none" : "";
     $("sProfile").textContent =
         `Ім'я: ${st.profile.name}` +
         (st.auth?.user?.username ? ` • Логін: ${st.auth.user.username}` : "") +
@@ -197,9 +321,25 @@ function renderData() {
     $("okBanner").style.display = !over ? "block" : "none";
     $("okBanner").innerHTML = `<span class="inline-ic">${lucideTag("check-circle-2")} <span>Навантаження в нормі. Пік ${fmt(sim.peak_watt, 0)} Вт (ліміт ${L} Вт).</span></span>`;
 
+    const inrush = sim.inrush_warnings || [];
+    const inrushEl = $("inrushBanner");
+    if (inrushEl) {
+        if (inrush.length > 0 && s.alerts) {
+            const topW = inrush.reduce((a, b) => (b.surge_watt > a.surge_watt ? b : a), inrush[0]);
+            const hrsTxt = inrush.slice(0, 6).map(x => `${String(x.hour).padStart(2, "0")}:00`).join(", ");
+            inrushEl.style.display = "block";
+            inrushEl.innerHTML = `
+                <div class="inline-ic">${lucideTag("zap")} <b>Ризик вибивання автомата від пускового струму (×2.5)!</b></div>
+                <small style="display:block;margin-top:4px">У годинах <b>${hrsTxt}</b> середнє навантаження в межах норми (${fmt(topW.steady_watt, 0)} Вт), але старт компресора/двигуна «<b>${esc(topW.trigger_appliance)}</b>» дає короткочасний імпульс до <b>${fmt(topW.surge_watt, 0)} Вт</b> (ліміт автомата ${L} Вт).</small>`;
+        } else {
+            inrushEl.style.display = "none";
+        }
+    }
+
     const b = $("bellBadge");
-    b.textContent = s.alerts ? sim.overload_hours.length : 0;
-    b.classList.toggle("zero", !(s.alerts && sim.overload_hours.length));
+    const alertCount = s.alerts ? sim.overload_hours.length + (inrush.length ? 1 : 0) : 0;
+    b.textContent = alertCount;
+    b.classList.toggle("zero", !alertCount);
 
     animateNumber($("tKwh"), sim.total_kwh, 1);
     animateNumber($("tCost"), sim.total_cost, 1);
@@ -207,7 +347,9 @@ function renderData() {
     $("tCount").textContent = h.appliances.filter(a => a.enabled).length + "/" + h.appliances.length;
 
     $("eventsList").innerHTML = eventsHtml();
+    updateHouseScrubberUI(h);
     renderAnalytics(h, dk);
+    renderBudgetCard(h);
     renderMeterAndSolar();
     renderOutagePanel(h);
     renderExtras(h);
@@ -215,6 +357,55 @@ function renderData() {
     drawAll();
     setupScrollMotion();
     previewOptimization(false);
+}
+
+function renderBudgetCard(h) {
+    const sim = ctx.sim;
+    const bodyEl = $("budgetBody");
+    const barWrap = $("budgetBarWrap");
+    const barEl = $("budgetBar");
+    const btnLbl = $("budgetBtnLbl");
+    if (!bodyEl || !sim) return;
+
+    const monthlyCost = sim.total_cost * 30;
+    const budget = Number(h.monthlyBudget ?? h.monthly_budget_uah ?? 0);
+
+    if (btnLbl) {
+        btnLbl.textContent = budget > 0 ? `Ліміт: ${fmt(budget, 0)} грн/міс` : "Задати ліміт (грн/міс)";
+    }
+
+    if (!(budget > 0)) {
+        if (barWrap) barWrap.style.display = "none";
+        bodyEl.innerHTML = `<small class="muted" style="margin:0">Прогноз за поточним графіком: <b>${fmt(monthlyCost, 0)} грн/міс</b> (${fmt(sim.total_cost, 1)} грн/доба). Встановіть місячний ліміт (напр. 1500 грн), щоб контролювати витрати.</small>`;
+        return;
+    }
+
+    const pct = (monthlyCost / budget) * 100;
+    if (barWrap && barEl) {
+        barWrap.style.display = "block";
+        barEl.style.width = `${Math.min(100, pct).toFixed(1)}%`;
+        barEl.className = "bar-fill " + (pct > 100 ? "bad" : pct >= 85 ? "warn" : "");
+    }
+
+    if (monthlyCost <= budget) {
+        const reserve = budget - monthlyCost;
+        bodyEl.innerHTML = `
+            <div style="font-size:.84rem;color:var(--g);font-weight:600">
+                ✓ Ви вкладаєтесь у бюджет! Прогноз: <b>${fmt(monthlyCost, 0)} грн</b> із <b>${fmt(budget, 0)} грн/міс</b> (${fmt(pct, 0)}%, запас +${fmt(reserve, 0)} грн).
+            </div>`;
+    } else {
+        const excess = monthlyCost - budget;
+        const daysLeft = sim.total_cost > 0 ? Math.max(1, Math.floor(budget / sim.total_cost)) : 30;
+        const topRow = (ctx.rows || [])[0];
+        const tipPart = topRow
+            ? ` Скоротіть денні години роботи приладу «<b>${esc(topRow.name)}</b>» або перенесіть його на нічний тариф.`
+            : " Скористайтесь оптимізатором нижче для перенесення потужних приладів на ніч.";
+        bodyEl.innerHTML = `
+            <div style="font-size:.84rem;color:#FCA5A5;font-weight:600">
+                ⚠ Перевищення бюджету на <b>${fmt(excess, 0)} грн/міс</b> (прогноз <b>${fmt(monthlyCost, 0)} грн</b> при ліміті ${fmt(budget, 0)} грн).
+            </div>
+            <small class="muted" style="margin:4px 0 0;display:block">За такого темпу ліміт вичерпається вже на <b>${daysLeft}-й день місяця</b>.${tipPart}</small>`;
+    }
 }
 
 function renderAnalytics(h, dk) {
@@ -400,6 +591,17 @@ Object.assign(window, {
     logoutUser,
     openMobileAppModal,
     triggerPwaInstall,
+    openShareModal,
+    switchShareTab,
+    copyShareValue,
+    importHouseByShareCode,
+    toggleTheme,
+    onHouseHourScrub,
+    resetHouseHourScrub,
+    openBudgetForm,
+    openPasswordForm,
+    deleteMyAccountPermanent,
+    toggleGpvNotify15m,
 });
 
 // Слухачі головної панелі та інтерактивної 24-годинної матриці
@@ -480,7 +682,9 @@ if (scEl && progEl) {
 window.addEventListener("hashchange", () => setView(location.hash.slice(1)));
 
 // Старт програми
+initTheme();
 renderIcons();
 setView(location.hash.slice(1) || "home");
 renderShell();
+checkPendingShareUrlParam();
 initFromDb();

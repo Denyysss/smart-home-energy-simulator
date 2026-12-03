@@ -3,7 +3,7 @@
  * Завжди завантажує найсвіжіший код при наявності мережі та підтримує встановлення на iOS/Android.
  */
 
-const CACHE_NAME = "energydim-shell-v1";
+const CACHE_NAME = "energydim-shell-v2";
 const PRECACHE_URLS = [
     "/",
     "/index.html",
@@ -20,6 +20,7 @@ const PRECACHE_URLS = [
     "/js/optimizer.js",
     "/js/gpv.js",
     "/js/pwa.js",
+    "/js/share.js",
 ];
 
 self.addEventListener("install", event => {

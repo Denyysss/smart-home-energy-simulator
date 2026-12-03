@@ -110,13 +110,19 @@ export function openProfileForm() {
         ? `<div class="muted" style="margin:6px 0 10px;color:#FACC15">Одноразовий гостьовий сеанс: після виходу або закриття сайту цей акаунт та його дані автоматично видаляються з БД.</div>`
         : "";
     const logoutLabel = isGuest ? "Вийти та видалити гостьовий акаунт" : "Вийти з акаунта";
+    const accountActions = !isGuest
+        ? `<div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">
+               <button type="button" class="btn-g" style="flex:1" onclick="closeModal();openPasswordForm()">Змінити пароль</button>
+               <button type="button" class="btn-r" style="flex:1" onclick="closeModal();deleteMyAccountPermanent()">Видалити акаунт назавжди</button>
+           </div>`
+        : "";
 
     openForm({
         title: "Особистий профіль",
         fields: [
             { type: "html", key: "uinfo", html: (uname ? `<div class="muted" style="margin:4px 0 6px">${uname}</div>` : "") + guestNote },
             { key: "name", label: "Ваше ім'я", value: st.profile.name },
-            { type: "html", key: "logout", html: `<div style="margin-top:14px"><button type="button" class="btn-r" style="width:100%" onclick="closeModal();logoutUser()">${logoutLabel}</button></div>` },
+            { type: "html", key: "acc_actions", html: accountActions + `<div style="margin-top:10px"><button type="button" class="btn-r" style="width:100%" onclick="closeModal();logoutUser()">${logoutLabel}</button></div>` },
         ],
         onSave: async v => {
             const newName = v.name.trim();
@@ -132,6 +138,88 @@ export function openProfileForm() {
             save();
             if (ctx.onRenderShell) ctx.onRenderShell();
             toast("Профіль оновлено");
+        },
+    });
+}
+
+export function openPasswordForm() {
+    if (ctx.state.auth?.user?.is_guest) {
+        toast("Гостьовий сеанс не має постійного пароля");
+        return;
+    }
+    openForm({
+        title: "Зміна пароля",
+        saveText: "Оновити пароль",
+        fields: [
+            { key: "cur", label: "Поточний пароль", type: "password", value: "" },
+            { key: "next", label: "Новий пароль (мінімум 4 символи)", type: "password", value: "" },
+            { key: "next2", label: "Повторіть новий пароль", type: "password", value: "" },
+        ],
+        onSave: async v => {
+            if (!v.cur) return "Введіть поточний пароль";
+            if (!v.next || v.next.length < 4) return "Новий пароль має містити щонайменше 4 символи";
+            if (v.next !== v.next2) return "Нові паролі не збігаються";
+            await apiFetch("/api/auth/password", {
+                method: "PUT",
+                body: JSON.stringify({ current_password: v.cur, new_password: v.next }),
+            });
+            addEvent("ok", "Змінено пароль", "Пароль облікового запису оновлено");
+            toast("Пароль успішно змінено!");
+        },
+    });
+}
+
+export async function deleteMyAccountPermanent() {
+    if (ctx.state.auth?.user?.is_guest) {
+        if (window.logoutUser) await window.logoutUser();
+        return;
+    }
+    if (!confirm("Ви впевнені? Ваш постійний акаунт, усі будинки та прилади будуть безповоротно видалені з бази даних.")) {
+        return;
+    }
+    try {
+        await apiFetch("/api/auth/me", { method: "DELETE" });
+        const savedSettings = ctx.state.settings;
+        ctx.state = defaultState();
+        ctx.state.settings = savedSettings;
+        ctx.lastOverKey = null;
+        ctx.lastOptimization = null;
+        ctx.sim = null;
+        save();
+        if (ctx.onRenderShell) ctx.onRenderShell();
+        if (ctx.onShowAuth) ctx.onShowAuth();
+        toast("Акаунт та всі дані безповоротно видалено з БД");
+    } catch (e) {
+        toast("Не вдалося видалити акаунт: " + e.message);
+    }
+}
+
+export function openBudgetForm() {
+    const h = activeHouse();
+    const cur = h.monthlyBudget ?? h.monthly_budget_uah ?? 0;
+    openForm({
+        title: "Контроль місячного бюджету",
+        fields: [
+            {
+                key: "budget",
+                label: "Цільовий бюджет на місяць, грн (0 = вимкнути ліміт)",
+                type: "number",
+                step: "50",
+                min: 0,
+                value: cur || 1500,
+                hint: "Наприклад: 1500 грн/міс. Система покаже, чи вкладаєтесь ви у ліміт та на який день місяця вистачить коштів.",
+            },
+        ],
+        onSave: async v => {
+            const val = Math.max(0, num(v.budget) || 0);
+            const updated = await apiFetch(`/api/houses/${h.id}`, {
+                method: "PUT",
+                body: JSON.stringify({ monthly_budget_uah: val }),
+            });
+            Object.assign(h, updated);
+            addEvent("info", "Місячний бюджет", val > 0 ? `Встановлено ліміт ${val} грн/міс` : "Ліміт бюджету вимкнено");
+            if (ctx.onRefresh) await ctx.onRefresh();
+            toast(val > 0 ? `Бюджет ${val} грн/міс збережено` : "Контроль бюджету вимкнено");
         },
     });
 }

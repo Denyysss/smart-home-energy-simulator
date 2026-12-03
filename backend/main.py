@@ -35,6 +35,7 @@ from gpv_service import load_katottg
 from routers.auth import reset_cleanup_ts, router as auth_router
 from routers.gpv import router as gpv_router
 from routers.houses import router as houses_router
+from routers.share import router as share_router
 
 
 @asynccontextmanager
@@ -109,6 +110,7 @@ async def security_and_nocache_headers(request: Request, call_next):
 app.include_router(auth_router)
 app.include_router(gpv_router)
 app.include_router(houses_router)
+app.include_router(share_router)
 
 # ---------- Роздача статики фронтенду ----------
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"

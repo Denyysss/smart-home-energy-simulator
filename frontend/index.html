@@ -66,11 +66,17 @@
           <i data-lucide="search"></i>
           <input id="searchInput" placeholder="Пошук будинку...">
         </div>
+        <button class="btn-g sm-btn btn-ic" onclick="openShareModal()" title="Поділитись розрахунком за QR-кодом або імпортувати за кодом ED-XXXX">
+          <i data-lucide="qr-code"></i><span>QR / Код</span>
+        </button>
         <button class="btn-g sm-btn btn-ic" id="installAppTopBtn" onclick="openMobileAppModal()" title="Встановити додаток на телефон (Android APK або iOS PWA)">
           <i data-lucide="smartphone"></i><span>Додаток</span>
         </button>
         <button class="btn-g sm-pdf btn-ic" onclick="downloadPdfReport()" title="Сформувати паспорт енергоспоживання у PDF">
           <i data-lucide="printer"></i><span>PDF-звіт</span>
+        </button>
+        <button class="icon-btn" id="themeBtn" onclick="toggleTheme()" title="Перемкнути темну / світлу тему">
+          <i data-lucide="sun-moon"></i>
         </button>
         <button class="icon-btn" id="bellBtn" title="Події">
           <i data-lucide="bell"></i><b class="badge zero" id="bellBadge">0</b>
@@ -184,6 +190,13 @@
               </svg>
             </div>
 
+            <div class="hs-hour-scrub">
+              <span class="hs-hr-lbl" id="scrubHrLbl">Авто</span>
+              <input type="range" id="scrubHrRange" min="-1" max="23" value="-1" oninput="onHouseHourScrub(this.value)" title="Переглянути потужність та стан вікон будинку по годинах доби (00:00–23:00)">
+              <span class="hs-hr-watt" id="scrubHrWatt">—</span>
+              <button type="button" class="hs-hr-reset" id="scrubHrReset" onclick="resetHouseHourScrub()" style="display:none">Скинути</button>
+            </div>
+
             <div class="hs-footer" onclick="openHouseSwitch()" title="Натисніть, щоб перемкнути будинок">
               <div class="hs-f-ic"><i data-lucide="home"></i></div>
               <div class="grow">
@@ -232,6 +245,7 @@
           <button class="btn-g sm" onclick="setView('charts')" style="margin-left:8px;padding:7px 14px">Переглянути графік</button>
         </div>
         <div class="banner okb" id="okBanner" style="display:none"></div>
+        <div class="banner inrush" id="inrushBanner" style="display:none"></div>
 
         <!-- СЕРЕДНЯ СІТКА: ШВИДКІ ДІЇ ЗЛІВА + ГРАФІК СПОЖИВАННЯ СПРАВА -->
         <div class="home-mid-grid">
@@ -282,6 +296,19 @@
               </div>
             </div>
           </div>
+        </div>
+
+        <!-- ===== КОНТРОЛЬ МІСЯЧНОГО БЮДЖЕТУ ===== -->
+        <div class="card budget-card" id="budgetCard">
+          <div class="row-between" style="flex-wrap:wrap;gap:10px">
+            <div>
+              <b class="inline-ic"><i data-lucide="piggy-bank" class="ic-g"></i> Контроль місячного бюджету</b>
+              <small class="muted" style="margin:4px 0 0">Встановіть ліміт витрат на місяць (напр. до 1500 грн/міс) — система спрогнозує вичерпання бюджету й порадить, що скоротити.</small>
+            </div>
+            <button class="btn-g sm-btn btn-ic" onclick="openBudgetForm()"><i data-lucide="target"></i><span id="budgetBtnLbl">Задати ліміт (грн/міс)</span></button>
+          </div>
+          <div id="budgetBarWrap" class="bar" style="display:none;margin-top:12px"><div class="bar-fill" id="budgetBar"></div></div>
+          <div id="budgetBody" style="margin-top:10px"></div>
         </div>
 
         <!-- ===== КАРТКА РОЗУМНОГО ОПТИМІЗАТОРА ===== -->
@@ -508,7 +535,9 @@
             <p class="muted" id="sProfile"></p>
             <div style="display:flex;gap:8px;flex-wrap:wrap">
               <button class="btn-g" onclick="openProfileForm()">Змінити ім'я</button>
-              <button class="btn-r btn-ic" onclick="logoutUser()"><i data-lucide="log-out"></i><span>Вийти з акаунта</span></button>
+              <button class="btn-g" id="settingsPwdBtn" onclick="openPasswordForm()">Змінити пароль</button>
+              <button class="btn-r btn-ic" onclick="logoutUser()"><i data-lucide="log-out"></i><span>Вийти</span></button>
+              <button class="btn-r" id="settingsDelAccBtn" onclick="deleteMyAccountPermanent()">Видалити акаунт</button>
             </div>
           </div>
           <div class="card">

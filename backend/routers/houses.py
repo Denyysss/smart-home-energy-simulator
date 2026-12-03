@@ -24,6 +24,9 @@ from simulation import ApplianceInput, optimize_schedule, simulate
 
 router = APIRouter(tags=["Будинки, прилади та симуляція"])
 
+MAX_HOUSES_PER_USER = 10
+MAX_APPLIANCES_PER_HOUSE = 50
+
 HOUSE_PRESETS: dict[str, list[tuple[str, list[int], int, str | None, float | None]]] = {
     "workday": [
         ("Холодильник", list(range(24)), 1, None, None),
@@ -119,6 +122,7 @@ def run_simulation(request: SimulationRequest):
         "outage_hours": result.outage_hours,
         "outage_backup": result.outage_backup,
         "tariff_comparison": result.tariff_comparison,
+        "inrush_warnings": result.inrush_warnings,
     }
 
 
@@ -215,6 +219,10 @@ def create_house(
     db: Session = Depends(get_db),
     current_user: User | None = Depends(get_current_user),
 ):
+    cond = House.user_id == current_user.id if current_user is not None else House.user_id.is_(None)
+    if db.query(House).filter(cond).count() >= MAX_HOUSES_PER_USER:
+        raise HTTPException(status_code=400, detail=f"Досягнуто ліміт: максимум {MAX_HOUSES_PER_USER} будинків на акаунт")
+
     max_power = data.max_power_watt if data.max_power_watt is not None else (data.voltage * data.amps)
     house = House(
         user_id=current_user.id if current_user is not None else None,
@@ -226,6 +234,7 @@ def create_house(
         day_rate=data.day_rate,
         night_rate=data.night_rate,
         outage_hours=json.dumps(data.outage_hours or []),
+        monthly_budget_uah=data.monthly_budget_uah,
     )
     db.add(house)
     db.commit()
@@ -260,6 +269,8 @@ def update_house(
             house.gpv_auto_sync = False
     if data.gpv_auto_sync is not None:
         house.gpv_auto_sync = data.gpv_auto_sync
+    if data.monthly_budget_uah is not None:
+        house.monthly_budget_uah = data.monthly_budget_uah
 
     if data.max_power_watt is not None:
         house.max_power_watt = data.max_power_watt
@@ -292,6 +303,8 @@ def add_appliance_to_house(
     current_user: User | None = Depends(get_current_user),
 ):
     get_user_house(db, house_id, current_user)
+    if db.query(HouseAppliance).filter(HouseAppliance.house_id == house_id).count() >= MAX_APPLIANCES_PER_HOUSE:
+        raise HTTPException(status_code=400, detail=f"Досягнуто ліміт: максимум {MAX_APPLIANCES_PER_HOUSE} приладів у будинку")
 
     catalog_item = db.query(ApplianceCatalog).filter(ApplianceCatalog.id == data.catalog_id).first()
     if not catalog_item:
@@ -479,4 +492,5 @@ def simulate_house(
         "outage_hours": result.outage_hours,
         "outage_backup": result.outage_backup,
         "tariff_comparison": result.tariff_comparison,
+        "inrush_warnings": result.inrush_warnings,
     }

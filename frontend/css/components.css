@@ -257,6 +257,30 @@ button:active{transform:scale(.97)!important}
 .gpv-q-chip.sel{background:var(--y);color:#0B1120;border-color:var(--y)}
 .gpv-preview-box{margin-top:10px;padding:10px 12px;border-radius:10px;background:var(--inp);border:1px solid var(--bd);font-size:.78rem;line-height:1.45}
 
+/* ---------- Повзунок 24 годин на 3D-будинку, QR-код, бюджет та пускові струми ---------- */
+.hs-hour-scrub{
+  display:flex;align-items:center;gap:8px;
+  padding:6px 10px;border-radius:10px;
+  background:var(--inp);border:1px solid var(--bd);
+  font-size:.73rem;z-index:2;
+}
+.hs-hour-scrub input[type="range"]{flex:1;accent-color:var(--y);cursor:pointer;height:5px}
+.hs-hr-lbl{font-family:var(--font-mono);font-weight:700;color:var(--y);min-width:44px}
+.hs-hr-watt{font-family:var(--font-mono);font-weight:600;color:var(--t2);min-width:68px;text-align:right}
+.hs-hr-reset{background:none;border:1px solid var(--bd2);border-radius:6px;padding:2px 6px;font-size:.68rem;color:var(--t3)}
+.hs-hr-reset:hover{border-color:var(--y);color:var(--y)}
+
+.qr-frame{width:136px;height:136px;padding:8px;background:#fff;border-radius:12px;box-shadow:0 8px 24px rgba(0,0,0,.28);flex-shrink:0}
+.qr-frame.lg{width:220px;height:220px;padding:12px;margin:0 auto;border-radius:16px}
+
+.banner.inrush{
+  background:linear-gradient(135deg,rgba(249,115,22,.16),rgba(250,204,21,.1));
+  border:1px solid rgba(249,115,22,.45);
+  color:var(--t);
+}
+.budget-card{border-color:rgba(34,197,94,.28)}
+.modal{max-width:480px}
+
 /* ---------- Екран входу та відеофон ---------- */
 #authScreen{isolation:isolate}
 #authScreen > #auth-background{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none;z-index:-1}

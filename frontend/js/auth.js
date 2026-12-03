@@ -4,6 +4,7 @@
  */
 
 import { $, apiFetch, apiUrl, ctx, defaultState, renderIcons, save, toast } from "./api.js";
+import { consumePendingShareAfterLogin } from "./share.js";
 
 let authMode = "login";
 let _guestDestroySent = false;
@@ -181,6 +182,7 @@ export async function initFromDb() {
         hideAuthScreen();
         $("apiErr").style.display = "none";
         if (ctx.onRefresh) await ctx.onRefresh();
+        consumePendingShareAfterLogin();
     } catch (e) {
         if (!ctx.state.auth || !ctx.state.auth.token) return;
         $("apiErr").style.display = "block";

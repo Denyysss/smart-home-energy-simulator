@@ -5,6 +5,77 @@
 
 import { $, L24, activeHouse, addEvent, apiFetch, ctx, esc, fmt, lucideTag, renderIcons, shortHours, toast } from "./api.js";
 
+const NOTIFY_15M_KEY = "energydim.gpv_notify_15m";
+let _lastNotifiedSlotKey = null;
+
+export function isGpvNotifyEnabled() {
+    return localStorage.getItem(NOTIFY_15M_KEY) === "1";
+}
+
+export async function toggleGpvNotify15m() {
+    const next = !isGpvNotifyEnabled();
+    if (next && "Notification" in window && Notification.permission === "default") {
+        try {
+            await Notification.requestPermission();
+        } catch (e) {}
+    }
+    localStorage.setItem(NOTIFY_15M_KEY, next ? "1" : "0");
+    renderOutagePanel(activeHouse());
+    if (next) {
+        checkUpcomingOutage15m();
+        toast("🔔 Сповіщення за 15 хв до відключення ГПВ увімкнено");
+    } else {
+        toast("Сповіщення за 15 хв до відключення вимкнено");
+    }
+}
+
+function checkUpcomingOutage15m() {
+    if (!isGpvNotifyEnabled()) return;
+    const h = activeHouse();
+    const lg = h?.live_gpv;
+    if (!h || !h.gpv_auto_sync || !lg || lg.has_power_now === false) return;
+    if (!Array.isArray(lg.intervals) || !lg.intervals.length) return;
+
+    try {
+        const parts = new Intl.DateTimeFormat("en-GB", {
+            timeZone: "Europe/Kyiv",
+            year: "numeric",
+            month: "2-digit",
+            day: "2-digit",
+            hour: "2-digit",
+            minute: "2-digit",
+            hour12: false,
+        }).formatToParts(new Date());
+        const map = Object.fromEntries(parts.map(p => [p.type, p.value]));
+        const nowMin = parseInt(map.hour, 10) * 60 + parseInt(map.minute, 10);
+        const dayKey = `${map.year}-${map.month}-${map.day}`;
+
+        for (const iv of lg.intervals) {
+            const m = String(iv).match(/(\d{1,2}):(\d{2})/);
+            if (!m) continue;
+            const startMin = parseInt(m[1], 10) * 60 + parseInt(m[2], 10);
+            const diff = startMin - nowMin;
+            if (diff >= 1 && diff <= 16) {
+                const slotKey = `${dayKey}:${h.id}:${m[1]}:${m[2]}`;
+                if (_lastNotifiedSlotKey === slotKey) return;
+                _lastNotifiedSlotKey = slotKey;
+                const msg = `Черга ${h.gpv_queue}: планове відключення через ${diff} хв (${iv}). Завершіть роботу потужних приладів.`;
+                addEvent("warn", `Відключення за ${diff} хв`, msg);
+                toast(`⚡ Увага! Відключення світла через ${diff} хв (${iv})`);
+                if ("Notification" in window && Notification.permission === "granted") {
+                    try {
+                        new Notification(`⚡ ЕнергіяДім — Відключення за ${diff} хв`, {
+                            body: msg,
+                            icon: "/icons/icon-192.png",
+                        });
+                    } catch (e) {}
+                }
+                return;
+            }
+        }
+    } catch (e) {}
+}
+
 const OUTAGE_QUEUES = {
     none: [],
     q1: [8, 9, 10, 11, 20, 21, 22, 23],
@@ -64,6 +135,7 @@ export function renderOutagePanel(h) {
                     ${lg.updated_at ? `<div class="muted" style="margin:2px 0 0;font-size:.72rem">Останнє оновлення з e-svitlo / обленерго: ${esc(lg.updated_at)} (автоперевірка щохвилини)</div>` : ""}
                 </div>
                 <div style="display:flex;gap:6px;flex-wrap:wrap">
+                    <button type="button" class="btn-g sm-btn btn-ic" onclick="toggleGpvNotify15m()" title="Браузерне сповіщення за 15 хвилин до планового відключення ГПВ">${lucideTag(isGpvNotifyEnabled() ? "bell-ring" : "bell-off")}<span>За 15 хв: ${isGpvNotifyEnabled() ? "Увімк" : "Вимк"}</span></button>
                     <button type="button" class="btn-g sm-btn btn-ic" onclick="forceSyncHouseGpv()">${lucideTag("refresh-cw")}<span>Перевірити зараз</span></button>
                     <button type="button" class="btn-g sm-btn btn-ic" onclick="openLiveGpvModal()">${lucideTag("map-pin")}<span>Змінити адресу</span></button>
                 </div>`;
@@ -459,4 +531,9 @@ export function startGpvAutoSyncTimer() {
             }
         }
     }, 90_000);
+    setInterval(() => {
+        if (ctx.state.auth?.token) {
+            checkUpcomingOutage15m();
+        }
+    }, 45_000);
 }

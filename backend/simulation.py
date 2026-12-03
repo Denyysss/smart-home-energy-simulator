@@ -52,6 +52,7 @@ class SimulationResult:
     outage_hours: list[int] = field(default_factory=list)
     outage_backup: dict = field(default_factory=dict)
     tariff_comparison: dict = field(default_factory=dict)
+    inrush_warnings: list[dict] = field(default_factory=list)
 
 
 def _recommend_station_model(wh: float, inverter_w: float) -> str:
@@ -171,6 +172,40 @@ def simulate(
                 "excess_watt": round(hourly_watt[hour] - max_power_watt, 1),
             })
 
+    # Розрахунок пускових струмів (Inrush Current): компресорні/моторні прилади
+    # при старті на 1–3 сек споживають ~2.5× номінальної потужності (ризик вибивання автомата)
+    motor_keywords = ("холодильник", "кондиціонер", "пральн", "посудомийн", "насос", "морозиль")
+    inrush_warnings = []
+    overload_set = {o["hour"] for o in overload_hours}
+    for hour in range(24):
+        if hour in outage_set or hour in overload_set:
+            continue
+        max_extra = 0.0
+        trigger_name = ""
+        for app_in in appliances:
+            if hour not in app_in.schedule:
+                continue
+            low_n = app_in.name.lower()
+            is_motor = app_in.is_cyclic or any(k in low_n for k in motor_keywords)
+            if not is_motor:
+                continue
+            steady = app_in.power_watt * app_in.duty_cycle * app_in.quantity
+            # Короткочасний пусковий пік одного компресора (~2.5× номінальної потужності)
+            surge_one = app_in.power_watt * 2.5
+            extra = max(0.0, surge_one - (app_in.power_watt * app_in.duty_cycle))
+            if extra > max_extra and steady > 0:
+                max_extra = extra
+                trigger_name = app_in.name
+        if max_extra > 0 and (hourly_watt[hour] + max_extra) > max_power_watt:
+            surge_total = round(hourly_watt[hour] + max_extra, 1)
+            inrush_warnings.append({
+                "hour": hour,
+                "steady_watt": round(hourly_watt[hour], 1),
+                "surge_watt": surge_total,
+                "excess_watt": round(surge_total - max_power_watt, 1),
+                "trigger_appliance": trigger_name,
+            })
+
     # Розрахунок резервного живлення (EcoFlow / акумулятор) на час відключень
     unserved_wh = sum(outage_hourly_watt)
     peak_outage_w = max(outage_hourly_watt) if outage_hourly_watt else 0.0
@@ -234,6 +269,7 @@ def simulate(
         outage_hours=sorted(outage_set),
         outage_backup=outage_backup,
         tariff_comparison=tariff_comparison,
+        inrush_warnings=inrush_warnings,
     )
 
 

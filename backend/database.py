@@ -115,6 +115,7 @@ class House(Base):
     gpv_region      = Column(String(40),  nullable=True, default="vinnytsia")
     gpv_queue       = Column(String(16),  nullable=True, default="")
     gpv_auto_sync   = Column(Boolean,     nullable=False, default=False)
+    monthly_budget_uah = Column(Float,    nullable=True, default=0.0)
 
     owner = relationship("User", back_populates="houses")
     appliances = relationship(
@@ -165,6 +166,20 @@ class AddressQueueMemory(Base):
     updated_at   = Column(Integer,     default=lambda: int(time.time()), nullable=False)
 
 
+# ============================================================
+# 5. СПІЛЬНІ ЗНІМКИ КОНФІГУРАЦІЙ (ПОДІЛИТИСЯ / QR-КОД)
+# ============================================================
+class SharedConfig(Base):
+    """Зберігає короткий код (ED-XXXX) та знімок конфігурації будинку для обміну між користувачами."""
+    __tablename__ = "shared_configs"
+
+    id         = Column(Integer, primary_key=True, index=True)
+    code       = Column(String(16), nullable=False, unique=True, index=True)
+    title      = Column(String(120), nullable=False)
+    payload    = Column(Text, nullable=False)
+    created_at = Column(Integer, default=lambda: int(time.time()), nullable=False)
+
+
 # ---------- Створення та міграція таблиць ----------
 def init_db():
     """Створює всі таблиці та додає відсутні колонки у випадку оновлення."""
@@ -199,6 +214,7 @@ def _ensure_columns():
             ("gpv_region", "VARCHAR(40) DEFAULT 'vinnytsia'"),
             ("gpv_queue", "VARCHAR(16) DEFAULT ''"),
             ("gpv_auto_sync", "BOOLEAN DEFAULT 0"),
+            ("monthly_budget_uah", "FLOAT DEFAULT 0.0"),
         ],
         "house_appliances": [
             ("custom_power", "FLOAT"),

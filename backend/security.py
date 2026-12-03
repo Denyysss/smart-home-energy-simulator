@@ -2,11 +2,13 @@
 security.py — Хешування паролів PBKDF2-HMAC-SHA256, токени HMAC та залежності авторизації.
 """
 
+from collections import defaultdict, deque
 import base64
 import hashlib
 import hmac
 import os
 import secrets
+import threading
 import time
 
 from fastapi import Depends, HTTPException, Request
@@ -16,6 +18,51 @@ from database import SessionLocal, House, User
 
 AUTH_SECRET = os.getenv("AUTH_SECRET", "energydim-dev-secret-change-in-prod-2026").encode("utf-8")
 TOKEN_TTL_SECONDS = 60 * 60 * 24 * 30  # 30 днів
+
+
+class SlidingWindowRateLimiter:
+    """Легкий in-memory rate limiter по IP для захисту від брутфорсу та спаму."""
+
+    def __init__(self):
+        self._hits: dict[str, deque[float]] = defaultdict(deque)
+        self._lock = threading.Lock()
+
+    def check(self, key: str, max_requests: int, window_seconds: int = 60) -> None:
+        now = time.time()
+        cutoff = now - window_seconds
+        with self._lock:
+            q = self._hits[key]
+            while q and q[0] < cutoff:
+                q.popleft()
+            if len(q) >= max_requests:
+                raise HTTPException(
+                    status_code=429,
+                    detail=f"Забагато запитів. Зачекайте трохи та спробуйте знову (ліміт: {max_requests}/{window_seconds}с).",
+                )
+            q.append(now)
+            if len(self._hits) > 2000:
+                self._hits.clear()
+
+    def clear(self) -> None:
+        with self._lock:
+            self._hits.clear()
+
+
+rate_limiter = SlidingWindowRateLimiter()
+
+
+def client_ip(request: Request) -> str:
+    fwd = request.headers.get("X-Forwarded-For")
+    if fwd:
+        return fwd.split(",")[0].strip()
+    return request.client.host if request.client else "unknown"
+
+
+def enforce_rate_limit(request: Request, bucket: str, max_requests: int, window_seconds: int = 60) -> None:
+    ip = client_ip(request)
+    if ip == "testclient" and request.headers.get("X-Test-Rate-Limit") != "1":
+        return
+    rate_limiter.check(f"{bucket}:{ip}", max_requests=max_requests, window_seconds=window_seconds)
 
 
 def get_db():

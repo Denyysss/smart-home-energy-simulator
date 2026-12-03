@@ -10,8 +10,11 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
 from database import House, User, cleanup_expired_guests, seed_default_house
-from schemas import LoginRequest, ProfileUpdateRequest, RegisterRequest, serialize_user
-from security import create_token, get_current_user, get_db, hash_password, verify_password, verify_token
+from schemas import ChangePasswordRequest, LoginRequest, ProfileUpdateRequest, RegisterRequest, serialize_user
+from security import (
+    create_token, enforce_rate_limit, get_current_user,
+    get_db, hash_password, verify_password, verify_token,
+)
 
 router = APIRouter(prefix="/api/auth", tags=["Авторизація та профіль"])
 
@@ -24,11 +27,12 @@ def reset_cleanup_ts():
 
 
 @router.post("/guest")
-def create_guest_session(db: Session = Depends(get_db)):
+def create_guest_session(request: Request, db: Session = Depends(get_db)):
     """
     Створює одноразовий повністю пустий гостьовий акаунт (0 приладів, 0 кВт·год).
     Оптимізовано для одночасного входу 50+ користувачів без колізій та блокувань БД.
     """
+    enforce_rate_limit(request, bucket="guest", max_requests=120, window_seconds=60)
     global _LAST_GUEST_CLEANUP_TS
     now = int(time.time())
     if now - _LAST_GUEST_CLEANUP_TS >= 60:
@@ -111,8 +115,9 @@ async def logout_session(request: Request, db: Session = Depends(get_db)):
 
 
 @router.post("/register")
-def register_user(data: RegisterRequest, db: Session = Depends(get_db)):
+def register_user(data: RegisterRequest, request: Request, db: Session = Depends(get_db)):
     """Реєструє нового користувача та створює для нього особистий стартовий будинок."""
+    enforce_rate_limit(request, bucket="register", max_requests=15, window_seconds=60)
     uname = data.username.strip().lower()
     if not uname or uname.startswith("guest_"):
         raise HTTPException(status_code=400, detail="Введіть коректний логін (префікс guest_ зарезервовано)")
@@ -140,8 +145,9 @@ def register_user(data: RegisterRequest, db: Session = Depends(get_db)):
 
 
 @router.post("/login")
-def login_user(data: LoginRequest, db: Session = Depends(get_db)):
-    """Вхід у власний постійний акаунт."""
+def login_user(data: LoginRequest, request: Request, db: Session = Depends(get_db)):
+    """Вхід у власний постійний акаунт (із захистом від брутфорсу по IP)."""
+    enforce_rate_limit(request, bucket="login", max_requests=15, window_seconds=60)
     uname = data.username.strip().lower()
     user = db.query(User).filter(User.username == uname).first()
     if not user or user.is_guest or not verify_password(data.password, user.password_hash, user.salt):
@@ -171,3 +177,40 @@ def update_me(
     db.commit()
     db.refresh(current_user)
     return serialize_user(current_user)
+
+
+@router.put("/password")
+def change_password(
+    data: ChangePasswordRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User | None = Depends(get_current_user),
+):
+    """Зміна пароля для постійного акаунта."""
+    enforce_rate_limit(request, bucket="change_pwd", max_requests=10, window_seconds=60)
+    if not current_user:
+        raise HTTPException(status_code=401, detail="Потрібна авторизація")
+    if current_user.is_guest:
+        raise HTTPException(status_code=400, detail="Гостьові акаунти не мають пароля")
+    if not verify_password(data.current_password, current_user.password_hash, current_user.salt):
+        raise HTTPException(status_code=400, detail="Поточний пароль введено невірно")
+
+    new_hash, new_salt = hash_password(data.new_password)
+    current_user.password_hash = new_hash
+    current_user.salt = new_salt
+    db.commit()
+    return {"status": "ok", "message": "Пароль успішно змінено"}
+
+
+@router.delete("/me")
+def delete_my_account(
+    db: Session = Depends(get_db),
+    current_user: User | None = Depends(get_current_user),
+):
+    """Повне видалення поточного акаунта, усіх його будинків і приладів з БД."""
+    if not current_user:
+        raise HTTPException(status_code=401, detail="Потрібна авторизація")
+    uid = current_user.id
+    db.delete(current_user)
+    db.commit()
+    return {"deleted_user_id": uid, "status": "ok"}

@@ -80,6 +80,7 @@ class HouseCreate(BaseModel):
     day_rate: float = Field(4.32, ge=0, le=1000)
     night_rate: float = Field(2.16, ge=0, le=1000)
     outage_hours: list[int] | None = Field(None, max_length=24)
+    monthly_budget_uah: float = Field(0.0, ge=0, le=1000000)
 
     @field_validator("outage_hours")
     @classmethod
@@ -98,6 +99,7 @@ class HouseUpdate(BaseModel):
     night_rate: float | None = Field(None, ge=0, le=1000)
     outage_hours: list[int] | None = Field(None, max_length=24)
     gpv_auto_sync: bool | None = None
+    monthly_budget_uah: float | None = Field(None, ge=0, le=1000000)
 
     @field_validator("outage_hours")
     @classmethod
@@ -147,6 +149,12 @@ class LoginRequest(BaseModel):
 class ProfileUpdateRequest(BaseModel):
     """Оновлення імені користувача."""
     name: str = Field(..., min_length=1, max_length=100)
+
+
+class ChangePasswordRequest(BaseModel):
+    """Зміна пароля для постійного акаунта."""
+    current_password: str = Field(..., min_length=1, max_length=100)
+    new_password: str = Field(..., min_length=4, max_length=100)
 
 
 class AddApplianceRequest(BaseModel):
@@ -251,5 +259,7 @@ def serialize_house(h: House, live_gpv: dict | None = None) -> dict:
         "night_rate": h.night_rate if h.night_rate is not None else 2.16,
         "outage_hours": outage,
         "outageHours": outage,
+        "monthly_budget_uah": float(h.monthly_budget_uah or 0.0),
+        "monthlyBudget": float(h.monthly_budget_uah or 0.0),
         "appliances": [serialize_house_appliance(a) for a in h.appliances],
     }
