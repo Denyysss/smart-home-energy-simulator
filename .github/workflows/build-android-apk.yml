@@ -84,7 +84,7 @@ jobs:
           cp app/build/outputs/apk/debug/app-debug.apk ../../EnergyDim.apk
 
       - name: Upload EnergyDim.apk to Workflow Artifacts
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: EnergyDim-Android-APK
           path: EnergyDim.apk
@@ -101,7 +101,7 @@ jobs:
 
     steps:
       - name: Download EnergyDim.apk from Workflow Artifacts
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@v7
         with:
           name: EnergyDim-Android-APK
 
